@@ -147,6 +147,143 @@ show all of them together. Errors block `run`, while warnings are stored in
 `checks.json` and shown in every report, so readers of a result see which data
 problems may affect it.
 
+## Growing the label list (planned)
+
+A label list built from one dataset does not always fit the next one: dishes
+standardised on one canteen's menu miss dishes that another canteen serves.
+LabelBench should therefore help a project extend its label list, without
+giving up the rule that the label schema is data a person maintains. The
+tool proposes new labels, people decide, and every decision ends up as a new
+version of `labels.csv`.
+
+### Detecting items without a fitting label
+
+There are two signals, and both already exist:
+
+- an explicit label for "no fitting label" in `labels.csv`, such as
+  `no_standard_dish`, which classifiers can choose like any other label (the
+  `decision` classifier's internal "none of these" option only serves to split
+  long label lists and never becomes a prediction, so the explicit label is
+  needed there too);
+- a low probability of the predicted label, which points to items that were
+  pushed into the nearest label although none fits.
+
+How reliably a classifier detects missing labels is measured the usual way: a
+sample of new items is annotated with an existing label or the "no fitting
+label" label, and the report shows recall and precision of that class and,
+with probabilities, which threshold catches the hidden cases.
+
+### Rounds instead of item by item
+
+Adding a label as soon as one item does not fit would make the result depend
+on the order of the items and would fill the list with near-duplicates and
+single cases. Labels therefore grow in rounds, each of which is reproducible
+from files:
+
+1. `predict` classifies the whole corpus with label list *n*.
+2. `propose` collects the residual items, groups them and proposes a new
+   label for every group above a minimum size.
+3. People review the proposals in a workbook and accept, merge or reject
+   each one.
+4. `apply` turns the reviewed workbook into label list *n+1*, a new file
+   next to the old one.
+5. `predict` classifies the whole corpus again with list *n+1*, because a new
+   label may fit items better that were assigned earlier.
+6. `compare` shows which items moved from which label to which.
+
+The project stops when the residual set is small or no group reaches the
+minimum size. Projects that keep one list for several datasets classify all
+of them in every round.
+
+### `labelbench propose`
+
+```
+labelbench propose <run-or-predict-dir> --config propose.yaml [--out proposals/]
+```
+
+The input is a run or predict directory, so proposals always refer to one
+fixed set of predictions. The configuration says which items form the
+residual set and how they are grouped:
+
+```yaml
+residual:
+  labels: [no_standard_dish]     # predictions that mean "no fitting label"
+  below_probability: 0.4         # optional: also uncertain predictions
+  invalid: true                  # optional: also __invalid__ predictions
+provider: openai                 # any provider of the built-in LLM classifier
+model: gpt-6-luna
+prompt: prompts/propose.md       # instructions: what makes a separate label
+min_group_size: 5
+chunk_size: 150                  # residual items per request
+```
+
+Grouping uses the built-in providers rather than embeddings, so no new
+provider method is needed and the model can apply the project's rule for
+when two items belong to the same label, which the prompt states in plain
+words (for canteen meals, for example, main component and preparation count
+while side dishes do not). The residual items are sent in chunks in a fixed
+order; each request receives the existing labels with their descriptions and
+the proposals made so far, and either assigns an item to an existing proposal
+or opens a new one. A final request consolidates the proposals and merges
+near-duplicates, which removes most of the order dependence that chunking
+introduces. Requests are cached like those of the classifiers, and the
+answers are validated: every item id must exist and belong to at most one
+group, and proposed names must not collide with existing labels. Groups below
+`min_group_size` are dropped, and their items stay residual.
+
+The nearest existing label of a proposal is computed without a further
+request, as the label most of its items were predicted with, and the model
+suggests a value for every level in `levels` from the values the list
+already uses, so new labels slot into the existing hierarchy and results stay
+comparable on the coarser levels.
+
+The output is a new, immutable directory:
+
+```
+proposals/20261210-101500_standard-dish/
+  config.yaml        # the propose configuration as used
+  provenance.json    # source directory, checksums, model, number of residual items
+  residual.csv       # the residual items with their current prediction and probability
+  proposals.json     # the raw, validated groups
+  review.xlsx        # the workbook people fill in, see docs/formats.md
+```
+
+### `labelbench apply`
+
+```
+labelbench apply proposals/<dir>/review.xlsx --labels tasks/x/labels.csv --out tasks/x/labels-v2.csv
+```
+
+`apply` reads the reviewed workbook and writes the old label list plus every
+accepted proposal, with the name and description as edited by the reviewers,
+into a new file. It never overwrites an existing file. It stops with an
+error for missing or unknown decisions, for names that already exist and
+for merge targets that are not in the list, and it lists level values that
+the old list did not use, since they usually mean a typo. Merged and rejected
+proposals add no label; their items are expected to land on an existing label
+in the next round, which the prompt or the descriptions may need to make
+clearer.
+
+### Label transitions in `compare`
+
+`compare` already accepts two runs with different label lists and warns
+about it. For growing label lists it needs two additions:
+
+- **Predict directories as input.** The corpus has no gold labels, so a
+  comparison of two predict directories shows only transitions and no
+  accuracy. For that, `predict` will copy `labels.csv` and the items into its
+  directory, so it is self-contained like a run directory.
+- **A transition table.** One row per pair "label in A → label in B" with the
+  number of items, sorted by that number and expandable to the items, with
+  labels that are new in B marked. The item view gets a filter for items
+  whose prediction changed, so the existing CSV and Excel export yields the
+  list to review.
+
+When both inputs are runs with gold, items whose prediction moved to a label
+that is new in B while their gold label is still the old one are flagged as
+"gold possibly outdated". LabelBench does not change gold labels; the project
+decides whether to update them, and the flagged list is where it starts.
+
 ## Status
 
 Version 0.3.0 implements task loading with checks, from CSV files or an Excel
@@ -165,6 +302,8 @@ lists longer than 255 options into several questions. Still open:
 2. Agreement between several annotators as a reference line.
 3. The adapter for classifiers in other languages via `items.csv` /
    `predictions.csv`.
+4. Growing the label list (see above): `propose`, `apply`, self-contained
+   predict directories and label transitions in `compare`.
 
 ## Templates and providers
 

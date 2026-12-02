@@ -11,7 +11,9 @@ selects a sheet (the first sheet otherwise). In a sheet the first row holds
 the column names, unnamed columns and empty rows are ignored, and all values
 are read as text: whole numbers without decimals, dates as ISO dates, empty
 cells as empty text, formulas as their last calculated value. Files that
-labelbench writes (predictions, run copies of the task) are always CSV.
+labelbench writes (predictions, run copies of the task) are always CSV, with
+one planned exception: the review workbook of `propose`, which people edit
+and `apply` reads back.
 
 All CSV files are UTF-8, comma-separated and quoted according to RFC 4180.
 Text fields may contain commas, quotes and line breaks, so they must always be
@@ -140,3 +142,67 @@ README.
 Evaluations of the `test` split are additionally appended to
 `runs/test_access.log`, so it can be shown afterwards how often the held-out
 data was looked at.
+
+## Predict directory
+
+`predict` writes a new directory as well:
+
+```
+out/predict_standard-dish_llm-v3/
+  config.yaml
+  provenance.json    # as for runs, plus path and checksum of the items file
+  predictions.csv
+```
+
+Planned, so that `propose` and `compare` can work on it without further
+files: a copy of the label schema as `labels.csv` and of the classified items
+as `items.csv` (the `id` column plus all feature and `show` columns).
+
+## Proposal directory (planned)
+
+`labelbench propose` reads a run or predict directory and writes a new
+directory that is never changed afterwards. The design is described under
+"Growing the label list" in `docs/design.md`.
+
+```
+proposals/20261210-101500_standard-dish/
+  config.yaml        # the propose configuration as used
+  provenance.json    # source directory and its checksums, model, counts
+  residual.csv       # residual items
+  proposals.json     # validated groups as returned by the model
+  review.xlsx        # workbook for the reviewers
+```
+
+### residual.csv
+
+The `id` column, the feature and `show` columns, `label` (the current
+prediction), `probability` (if the source has probabilities), `reason`
+(`label`, `probability` or `invalid`, saying why the item is residual) and
+`proposal` (the proposal the item was grouped into, empty if its group was
+too small).
+
+### review.xlsx
+
+The sheet `proposals` has one row per proposal. The reviewers fill in
+`decision` and may edit `label`, `description` and the level columns.
+
+| column | content |
+|---|---|
+| `proposal` | fixed id of the proposal, e.g. `p07`; do not edit |
+| `label` | proposed label identifier, editable |
+| `description` | proposed description in the style of `labels.csv`, editable |
+| one column per level | proposed value from the values already used, editable |
+| `size` | number of residual items in the group |
+| `weight` | sum of the task's `weight` column over these items, if the task has one |
+| `nearest_label` | the existing label most of these items were predicted with |
+| `examples` | up to five example items, one per line |
+| `decision` | `accept`, `merge:<existing label>` or `reject`; empty means not yet decided |
+| `note` | free text for the reviewers, ignored by `apply` |
+
+The sheet `items` lists every grouped residual item with its `proposal`, so
+reviewers can look at all members of a group by filtering.
+
+`labelbench apply` reads only the sheet `proposals`. It stops if a decision
+is empty or unknown, if an accepted label already exists or occurs twice, or
+if a merge target is not in the label list, and it writes the old label list
+plus every accepted proposal into a new file in the format of `labels.csv`.

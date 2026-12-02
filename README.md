@@ -11,7 +11,8 @@ on which items it did not.
 > templates, and a built-in LLM classifier works with OpenAI, Anthropic,
 > OpenAI-compatible servers and any provider you connect yourself. Planned are
 > tasks with several labels per item (`type: multi`), agreement between
-> several annotators and an adapter for classifiers in other languages.
+> several annotators, an adapter for classifiers in other languages and
+> support for growing a label list in reviewed rounds (`propose`, `apply`).
 > [docs/design.md](docs/design.md) contains the architecture.
 
 ## Contents
