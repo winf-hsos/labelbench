@@ -576,6 +576,23 @@ Comparing several annotators with each other (`annotators`) is planned.
 - [docs/design.md](docs/design.md) explains the architecture and design
   decisions.
 
+## Development
+
+To work on LabelBench itself, clone the repository and install it editable
+with all providers and the development tools into a virtual environment in
+the repository root, which `.gitignore` excludes:
+
+```bash
+python -m venv .venv
+```
+
+```bash
+.venv/Scripts/python -m pip install -e ".[all,dev]"
+```
+
+The tests run from the repository root with `.venv/Scripts/python -m pytest`
+and use test doubles instead of real provider calls, so they need no API key.
+
 ## License
 
 LabelBench is released under the [MIT License](LICENSE).

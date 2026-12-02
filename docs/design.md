@@ -149,23 +149,22 @@ problems may affect it.
 
 ## Status
 
-Version 0.2 implements task loading with checks, the runner, metrics with
-levels, per-item level gold, weights, top-k and bootstrap intervals, `compare`
-with the McNemar test, the HTML report in English and German, `predict`, the
-built-in LLM classifier with providers for OpenAI, Anthropic,
+Version 0.3.0 implements task loading with checks, from CSV files or an Excel
+workbook, the runner, metrics with levels, per-item level gold, weights, top-k
+and bootstrap intervals, `compare` with the McNemar test, the HTML report in
+English and German with CSV and Excel export of the current item view,
+`predict`, the built-in LLM classifier with providers for OpenAI, Anthropic,
 OpenAI-compatible servers and custom functions, and project, task and
-classifier templates (`init`, `new`, `templates`). Still open:
+classifier templates (`init`, `new`, `templates`). Probabilities per
+prediction (`probability: true` in the config, `enable_probability()` on the
+classifier) add discrimination, reliability and coverage to the report, and
+the built-in classifier `decision` for OpenAI's Decisions API splits label
+lists longer than 255 options into several questions. Still open:
 
 1. `type: multi` for several labels per item.
 2. Agreement between several annotators as a reference line.
 3. The adapter for classifiers in other languages via `items.csv` /
    `predictions.csv`.
-
-Since then: probabilities per prediction (`probability: true` in the config,
-`enable_probability()` on the classifier) with discrimination, reliability
-and coverage in the report, and the built-in classifier `decision` for
-OpenAI's Decisions API, which splits label lists longer than 255 options
-into several questions.
 
 ## Templates and providers
 
