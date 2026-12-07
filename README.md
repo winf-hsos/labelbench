@@ -7,9 +7,11 @@ are run, evaluated and compared in exactly the same way, which makes it
 possible to see within minutes whether a change to a classifier helped and
 on which items it did not.
 
-> **Status: version 0.3.** Projects, tasks and classifiers are created from
+> **Status: version 0.4.** Projects, tasks and classifiers are created from
 > templates, and a built-in LLM classifier works with OpenAI, Anthropic,
-> OpenAI-compatible servers and any provider you connect yourself. Planned are
+> OpenAI-compatible servers and any provider you connect yourself, and
+> `compare` shows which items moved from which label to which, also between
+> two label lists and without gold labels. Planned are
 > tasks with several labels per item (`type: multi`), agreement between
 > several annotators, an adapter for classifiers in other languages and
 > support for growing a label list in reviewed rounds (`propose`, `apply`).
@@ -448,7 +450,7 @@ file, such as a prompt template, LabelBench records its checksum in
 | `labelbench check --task T` | check task T for consistency problems |
 | `labelbench run --task T --clf C` | classify the `dev` items of task T (all items if it has no splits) with classifier C and evaluate |
 | `labelbench run ... --split test` | evaluate on the held-out `test` items (logged) |
-| `labelbench compare RUN_A RUN_B` | compare two runs item by item and write a comparison report |
+| `labelbench compare A B` | compare two runs or predict directories item by item and write a comparison report |
 | `labelbench report RUN` | recompute `metrics.json` and `report.html` of an existing run |
 | `labelbench predict --task T --items F --clf C --out DIR` | classify unlabelled items in F with the label list of task T, e.g. a full dataset |
 
@@ -464,6 +466,12 @@ if the original task files have changed since:
 | `checks.json` | the findings of `labelbench check` on the full task at the time of the run |
 | `config.yaml` | the classifier configuration exactly as used |
 | `provenance.json` | checksums of task files, classifier config and prompt files, plus date, split and runtime |
+
+A predict directory is self-contained in the same way. Besides
+`predictions.csv`, `config.yaml` and `provenance.json` it holds copies of the
+task settings (`task.yaml`), the label list (`labels.csv`) and the classified
+items (`items.csv`, with the id, the feature columns and those `show` columns
+the items file has), so `compare` can work on it without the original files.
 
 ## The report
 
@@ -485,7 +493,15 @@ each number carries a short explanation of what it means.
 - **Run details** shows the classifier configuration and the provenance of
   the run.
 - **Comparison** reports, created by `compare`, show the accuracy of both
-  runs per level and list the items that changed between them.
+  runs per level and list the items that changed between them. A table of
+  label transitions counts the items per pair "label in A → label in B",
+  marks labels that exist only in B's label list as new, and leads to the
+  items of each pair. If one side is a predict directory, there are no gold
+  labels to score against, and the report shows only these transitions. If
+  both sides have gold labels and an item moved to a new label while its gold
+  label is an old one, it is flagged as "gold possibly outdated", because the
+  gold label may have been chosen before the better label existed. The
+  current view of changed items can be exported as CSV or Excel file.
 
 Reviewers often notice that the gold label itself is wrong. Such rows can be
 marked as "gold label doubtful" in the item details; the status filter "gold

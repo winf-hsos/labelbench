@@ -12,7 +12,7 @@ from labelbench.checks import run_checks
 from labelbench.compare import compare
 from labelbench.io import read_csv, read_json
 from labelbench.metrics import evaluate, mcnemar_exact
-from labelbench.runner import run
+from labelbench.runner import predict, run
 from labelbench.task import INVALID, TaskError, load_task
 
 LABELS = """\
@@ -147,6 +147,76 @@ def test_compare_finds_broken_item(project):
     assert doc["levels"]["label"]["fixed"] == 0
     assert doc["warnings"] == []
     assert (out / "report.html").is_file()
+
+
+LABELS_V2 = LABELS + "fish_sticks,Breaded fish sticks,fish\n"
+
+
+@pytest.fixture
+def grown(project):
+    """A second version of the task whose label list has one more label."""
+    write_task(project / "v2", TASK_YAML, labels=LABELS_V2)
+    (project / "sticks.yaml").write_text(
+        "classifier: toy_clf:Keywords\nlabel_map: {fish_and_chips: fish_sticks}\n",
+        encoding="utf-8")
+    return project
+
+
+def test_predict_directory_is_self_contained(project):
+    out = predict(project / "task", project / "task" / "gold.csv", project / "good.yaml",
+                  project / "out")
+    for name in ("task.yaml", "labels.csv", "items.csv", "config.yaml", "predictions.csv",
+                 "provenance.json"):
+        assert (out / name).is_file(), name
+    items = read_csv(out / "items.csv")
+    assert list(items[0]) == ["id", "name", "notes"]
+    assert items[5]["notes"] == "fish\nbreaded"
+    assert [r["label"] for r in read_csv(out / "labels.csv")][-1] == "cheese_spaetzle"
+
+
+def test_compare_predict_directories_shows_transitions(grown):
+    items = grown / "task" / "gold.csv"
+    a = predict(grown / "task", items, grown / "good.yaml", grown / "out")
+    b = predict(grown / "v2" / "task", items, grown / "sticks.yaml", grown / "out")
+    out = compare(a, b)
+    doc = read_json(out / "comparison.json")
+    assert doc["has_gold"] is False
+    assert doc["levels"] == {}
+    label = doc["transitions"]["label"]
+    assert label["new_labels"] == ["fish_sticks"]
+    assert label["changed"] == 2 and label["unchanged"] == 4
+    assert label["pairs"] == [{"a": "fish_and_chips", "b": "fish_sticks", "n": 2, "new": True}]
+    assert doc["transitions"]["diet"]["changed"] == 0
+    assert doc["gold_outdated"] == []
+    assert any("label schemas" in w for w in doc["warnings"])
+    assert (out / "report.html").is_file()
+
+
+def test_compare_flags_possibly_outdated_gold(grown):
+    a = run(grown / "task", grown / "good.yaml")
+    b = run(grown / "v2" / "task", grown / "sticks.yaml")
+    doc = read_json(compare(a, b) / "comparison.json")
+    assert doc["has_gold"] is True
+    assert doc["levels"]["label"]["broken"] == 2
+    assert doc["transitions"]["label"]["pairs"][0]["n"] == 2
+    assert doc["gold_outdated"] == ["3", "6"]
+
+
+def test_compare_run_with_predict_directory_uses_transitions_only(grown):
+    a = run(grown / "task", grown / "good.yaml", split="test")
+    b = predict(grown / "task", grown / "task" / "gold.csv", grown / "good.yaml", grown / "out")
+    doc = read_json(compare(a, b) / "comparison.json")
+    assert doc["has_gold"] is False
+    assert doc["transitions"]["label"]["changed"] == 0
+    assert any("Only one of the two" in w for w in doc["warnings"])
+
+
+def test_compare_rejects_old_predict_directory(project):
+    a = predict(project / "task", project / "task" / "gold.csv", project / "good.yaml",
+                project / "out")
+    (a / "items.csv").unlink()
+    with pytest.raises(TaskError, match="run predict again"):
+        compare(a, a)
 
 
 def test_metrics_and_level_gold():

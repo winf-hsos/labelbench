@@ -103,6 +103,8 @@ button.btn:hover { background: var(--surface-2); }
 .feat-name { color: var(--muted); font-size: 12px; }
 .lbl { display: inline-block; }
 .lbl.invalid { color: var(--bad); font-style: italic; }
+.tag-new { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 12px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); }
+.tag-outdated { display: inline-block; margin-left: 6px; color: var(--flag); font-size: 12px; }
 .detail td { background: var(--surface); padding: 12px 16px 16px; }
 .detail .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .detail h4 { margin: 0 0 4px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
@@ -236,6 +238,16 @@ const STRINGS = {
     changed: "changed", pvalue: "p-value (McNemar)",
     pExpl: "Probability of seeing at least this imbalance between items that became correct and items that became wrong if both classifiers were equally good. Below 0.05 the difference is unlikely to be chance.",
     sec: "s",
+    transitions: "Label transitions",
+    transitionsExpl: "Items whose predicted label differs between the two runs, grouped by the pair “label in A → label in B” and sorted by frequency. Labels that exist only in B’s label list are marked as new. Click a row to see its items.",
+    noGoldExpl: "At least one side has no gold labels, so there is nothing to score against, and the comparison shows only how the predictions changed.",
+    nChanged: (c, n) => `prediction changed for ${c} of ${n} items`,
+    noTransitions: "No item changed its prediction on this level.",
+    newLabel: "new", predChanged: "prediction changed", unchanged: "prediction unchanged",
+    outdated: "gold possibly outdated",
+    outdatedNote: (n) => `${n} items moved to a label that is new in B while their gold label is an old one, so their gold label may be outdated. Show them`,
+    transition: "Transition", clearTransition: "show all transitions",
+    exportCmp: (n) => `Export view (${n} items) as CSV`,
   },
   de: {
     report: "Auswertungsbericht", compareReport: "Vergleichsbericht",
@@ -315,6 +327,16 @@ const STRINGS = {
     changed: "geändert", pvalue: "p-Wert (McNemar)",
     pExpl: "Wahrscheinlichkeit, mindestens dieses Ungleichgewicht zwischen richtig und falsch gewordenen Fällen zu sehen, wenn beide Klassifikatoren in Wahrheit gleich gut wären. Unter 0,05 ist der Unterschied wahrscheinlich kein Zufall.",
     sec: "s",
+    transitions: "Wechsel zwischen Labels",
+    transitionsExpl: "Fälle, deren vorhergesagtes Label sich zwischen den beiden Läufen unterscheidet, gruppiert nach dem Paar „Label in A → Label in B“ und nach Häufigkeit sortiert. Labels, die nur in der Labelliste von B stehen, sind als neu markiert. Ein Klick auf eine Zeile zeigt ihre Fälle.",
+    noGoldExpl: "Mindestens eine Seite hat keine Gold-Labels, deshalb gibt es nichts, woran sich die Vorhersagen messen ließen, und der Vergleich zeigt nur, wie sie sich geändert haben.",
+    nChanged: (c, n) => `Vorhersage bei ${c} von ${n} Fällen geändert`,
+    noTransitions: "Auf dieser Ebene hat sich keine Vorhersage geändert.",
+    newLabel: "neu", predChanged: "Vorhersage geändert", unchanged: "Vorhersage gleich",
+    outdated: "Gold-Label möglicherweise veraltet",
+    outdatedNote: (n) => `${n} Fälle sind zu einem Label gewechselt, das in B neu ist, während ihr Gold-Label ein altes ist; ihr Gold-Label ist daher möglicherweise veraltet. Anzeigen`,
+    transition: "Wechsel", clearTransition: "alle Wechsel anzeigen",
+    exportCmp: (n) => `Ansicht (${n} Fälle) als CSV exportieren`,
   },
 };
 const CHECK_TEXT_DE = {
@@ -856,36 +878,69 @@ function renderDetails() {
 }
 
 // ---------- compare ----------
+const HAS_GOLD = DATA.kind === "compare" && DATA.comparison.has_gold;
+const newLabelSet = (lv) => new Set(((DATA.comparison.transitions || {})[lv] || {}).new_labels || []);
+const predChanged = (it, lv) => it.a.levels[lv].pred !== it.b.levels[lv].pred;
+let transLevel = "label";
 function renderCompareOverview() {
   const c = DATA.comparison;
-  const levels = Object.keys(c.levels);
   let h = (c.warnings || []).map((w) => `<div class="notice">⚠ ${esc(w)}</div>`).join("");
-  h += `<p class="expl">${esc(T.cmpExpl)}</p><div class="card scroll"><table class="metrics"><thead><tr><th></th>
-    ${levels.map((n) => `<th class="num">${esc(levelName(n))}</th>`).join("")}<th></th></tr></thead><tbody>`;
-  const row = (label, f, expl = "") => `<tr><td>${label}</td>${levels.map((n) => `<td class="num">${f(c.levels[n], n)}</td>`).join("")}<td class="explain">${esc(expl)}</td></tr>`;
-  h += row(`${T.accuracy} ${T.runA}`, (m) => PCT(m.accuracy_a, 1));
-  h += row(`${T.accuracy} ${T.runB}`, (m) => PCT(m.accuracy_b, 1));
-  h += row(T.delta, (m) => {
-    const d = m.accuracy_b - m.accuracy_a;
-    return `${d > 0 ? "+" : ""}${NUM.format(Math.round(d * 1000) / 10)} pp`;
-  });
-  h += row(`${T.macroF1} A / B`, (m) => `${F2(m.macro_f1_a)} / ${F2(m.macro_f1_b)}`);
-  h += row(`✓ ${T.fixed}`, (m, n) => `<a href="#" data-cmp="${esc(n)}|fixed">${m.fixed}</a>`);
-  h += row(`✗ ${T.broken}`, (m, n) => `<a href="#" data-cmp="${esc(n)}|broken">${m.broken}</a>`);
-  h += row(T.bothWrong, (m, n) => `<a href="#" data-cmp="${esc(n)}|both_wrong">${m.both_wrong}</a>`);
-  h += row(T.bothRight, (m) => m.both_right);
-  h += row(T.pvalue, (m) => m.mcnemar_p == null ? "–" : (m.mcnemar_p < 0.001 ? "< 0,001".replace(",", LANG === "de" ? "," : ".") : F2(m.mcnemar_p)), T.pExpl);
-  h += `</tbody></table></div>`;
+  if (HAS_GOLD) {
+    const levels = Object.keys(c.levels);
+    h += `<p class="expl">${esc(T.cmpExpl)}</p><div class="card scroll"><table class="metrics"><thead><tr><th></th>
+      ${levels.map((n) => `<th class="num">${esc(levelName(n))}</th>`).join("")}<th></th></tr></thead><tbody>`;
+    const row = (label, f, expl = "") => `<tr><td>${label}</td>${levels.map((n) => `<td class="num">${f(c.levels[n], n)}</td>`).join("")}<td class="explain">${esc(expl)}</td></tr>`;
+    h += row(`${T.accuracy} ${T.runA}`, (m) => PCT(m.accuracy_a, 1));
+    h += row(`${T.accuracy} ${T.runB}`, (m) => PCT(m.accuracy_b, 1));
+    h += row(T.delta, (m) => {
+      const d = m.accuracy_b - m.accuracy_a;
+      return `${d > 0 ? "+" : ""}${NUM.format(Math.round(d * 1000) / 10)} pp`;
+    });
+    h += row(`${T.macroF1} A / B`, (m) => `${F2(m.macro_f1_a)} / ${F2(m.macro_f1_b)}`);
+    h += row(`✓ ${T.fixed}`, (m, n) => `<a href="#" data-cmp="${esc(n)}|fixed">${m.fixed}</a>`);
+    h += row(`✗ ${T.broken}`, (m, n) => `<a href="#" data-cmp="${esc(n)}|broken">${m.broken}</a>`);
+    h += row(T.bothWrong, (m, n) => `<a href="#" data-cmp="${esc(n)}|both_wrong">${m.both_wrong}</a>`);
+    h += row(T.bothRight, (m) => m.both_right);
+    h += row(T.pvalue, (m) => m.mcnemar_p == null ? "–" : (m.mcnemar_p < 0.001 ? "< 0,001".replace(",", LANG === "de" ? "," : ".") : F2(m.mcnemar_p)), T.pExpl);
+    h += `</tbody></table></div>`;
+  } else {
+    h += `<p class="expl">${esc(T.noGoldExpl)}</p>`;
+  }
+  if ((c.gold_outdated || []).length) {
+    h += `<div class="notice">⚑ <a href="#" id="t-outdated">${esc(T.outdatedNote(c.gold_outdated.length))}</a></div>`;
+  }
+  const tlevels = Object.keys(c.transitions || {});
+  const tr = c.transitions[transLevel];
+  h += `<h2>${T.transitions}</h2><p class="expl">${esc(T.transitionsExpl)}</p>
+    <div class="controls">${tlevels.length > 1 ? `<label>${T.level} <select id="t-level">${tlevels.map((n) => `<option value="${esc(n)}"${n === transLevel ? " selected" : ""}>${esc(levelName(n))}</option>`).join("")}</select></label>` : ""}
+      <span class="count">${esc(T.nChanged(tr.changed, tr.changed + tr.unchanged))}</span></div>`;
+  h += tr.pairs.length ? `<div class="card scroll"><table><thead><tr><th>${T.runA}</th><th></th><th>${T.runB}</th><th class="num">${T.cases}</th></tr></thead><tbody>
+    ${tr.pairs.map((p, k) => `<tr class="item-row" data-pair="${k}"><td>${labelHtml(p.a)}</td><td>→</td>
+      <td>${labelHtml(p.b)}${p.new ? `<span class="tag-new">${T.newLabel}</span>` : ""}</td><td class="num">${p.n}</td></tr>`).join("")}
+    </tbody></table></div>` : `<p class="expl">${esc(T.noTransitions)}</p>`;
   const sec = $("#tab-overview");
   sec.innerHTML = h;
   sec.querySelectorAll("[data-cmp]").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault();
     const [level, status] = a.dataset.cmp.split("|");
-    Object.assign(C, { level, status, q: "", limit: PAGE });
+    Object.assign(C, { level, status, pair: null, q: "", limit: PAGE });
     show("changes"); renderChanges();
   }));
+  sec.querySelectorAll("[data-pair]").forEach((row) => row.addEventListener("click", () => {
+    const p = tr.pairs[Number(row.dataset.pair)];
+    Object.assign(C, { level: transLevel, status: "pred_changed", pair: { a: p.a, b: p.b }, q: "", limit: PAGE });
+    show("changes"); renderChanges();
+  }));
+  const lv = $("#t-level");
+  if (lv) lv.addEventListener("change", (e) => { transLevel = e.target.value; renderCompareOverview(); });
+  const od = $("#t-outdated");
+  if (od) od.addEventListener("click", (e) => {
+    e.preventDefault();
+    Object.assign(C, { level: "label", status: "outdated", pair: null, q: "", limit: PAGE });
+    show("changes"); renderChanges();
+  });
 }
-const C = { level: "label", status: "changed", q: "", limit: PAGE };
+const C = { level: "label", status: HAS_GOLD ? "changed" : "pred_changed", pair: null, q: "", limit: PAGE };
 let cmpOpen = null;
 function cmpStatus(it, level) {
   const a = it.a.levels[level], b = it.b.levels[level];
@@ -894,46 +949,96 @@ function cmpStatus(it, level) {
   if (ra && !rb) return "broken";
   return ra ? "both_right" : "both_wrong";
 }
-function renderChanges() {
-  const sec = $("#tab-changes");
-  const levels = Object.keys(DATA.comparison.levels);
+function cmpRows() {
   const q = C.q.toLowerCase();
-  const rows = DATA.items.filter((it) => {
-    const s = cmpStatus(it, C.level);
+  return DATA.items.filter((it) => {
+    const moved = predChanged(it, C.level);
+    const s = HAS_GOLD ? cmpStatus(it, C.level) : null;
+    if (C.status === "pred_changed" && !moved) return false;
+    if (C.status === "unchanged" && moved) return false;
+    if (C.status === "outdated" && !it.outdated) return false;
     if (C.status === "changed" && !(s === "fixed" || s === "broken")) return false;
-    if (!["changed", "all"].includes(C.status) && s !== C.status) return false;
-    if (q && ![it.id, it.gold, it.a.pred, it.b.pred, it.a.raw, it.b.raw, ...Object.values(it.features)].join(" ").toLowerCase().includes(q)) return false;
+    if (["fixed", "broken", "both_right", "both_wrong"].includes(C.status) && s !== C.status) return false;
+    if (C.pair && (it.a.levels[C.level].pred !== C.pair.a || it.b.levels[C.level].pred !== C.pair.b)) return false;
+    if (q && ![it.id, it.gold, it.a.pred, it.b.pred, it.a.raw, it.b.raw, ...Object.values(it.features), ...Object.values(it.show)].join(" ").toLowerCase().includes(q)) return false;
     return true;
   });
-  const statusLabel = { fixed: "✓ " + T.fixed, broken: "✗ " + T.broken, both_right: T.bothRight, both_wrong: T.bothWrong };
+}
+const STATUS_LABEL = () => ({ fixed: "✓ " + T.fixed, broken: "✗ " + T.broken, both_right: T.bothRight, both_wrong: T.bothWrong });
+function cmpStatusText(it) {
+  if (HAS_GOLD) return STATUS_LABEL()[cmpStatus(it, C.level)];
+  return predChanged(it, C.level) ? T.predChanged : "";
+}
+function renderChanges() {
+  const sec = $("#tab-changes");
+  const levels = Object.keys(DATA.comparison.transitions);
+  const rows = cmpRows();
+  const fresh = newLabelSet(C.level);
+  const options = HAS_GOLD
+    ? [["changed", T.changed], ["fixed", T.fixed], ["broken", T.broken], ["both_wrong", T.bothWrong], ["both_right", T.bothRight], ["pred_changed", T.predChanged],
+       ...((DATA.comparison.gold_outdated || []).length ? [["outdated", "⚑ " + T.outdated]] : []), ["all", T.all]]
+    : [["pred_changed", T.predChanged], ["unchanged", T.unchanged], ["all", T.all]];
+  const ncols = HAS_GOLD ? 6 : 5;
+  const bLabel = (l) => labelHtml(l) + (fresh.has(l) ? `<span class="tag-new">${T.newLabel}</span>` : "");
   sec.innerHTML = `<div class="controls">
       <label>${T.level} <select id="c-level">${levels.map((n) => `<option value="${esc(n)}"${n === C.level ? " selected" : ""}>${esc(levelName(n))}</option>`).join("")}</select></label>
-      <label>${T.status} <select id="c-status">${[["changed", T.changed], ["fixed", T.fixed], ["broken", T.broken], ["both_wrong", T.bothWrong], ["both_right", T.bothRight], ["all", T.all]]
+      <label>${T.status} <select id="c-status">${options
         .map(([v, l]) => `<option value="${v}"${v === C.status ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      ${C.pair ? `<span>${T.transition}: ${labelHtml(C.pair.a)} → ${labelHtml(C.pair.b)} <button class="btn" id="c-pair">${esc(T.clearTransition)}</button></span>` : ""}
       <input type="search" id="c-q" placeholder="${esc(T.search)}" value="${esc(C.q)}">
       <span class="count">${T.nItems(rows.length)}</span>
     </div>
-    <div class="card scroll"><table><thead><tr><th>${T.col.id}</th><th>${T.features}</th><th>${T.col.gold}</th><th>${T.runA}</th><th>${T.runB}</th><th></th></tr></thead><tbody>
+    <div class="controls"><button class="btn" id="c-export"${rows.length ? "" : " disabled"}>${T.exportCmp(rows.length)}</button>
+      <button class="btn" id="c-export-xlsx"${rows.length ? "" : " disabled"}>${T.exportXlsx(rows.length)}</button></div>
+    <div class="card scroll"><table><thead><tr><th>${T.col.id}</th><th>${T.features}</th>${HAS_GOLD ? `<th>${T.col.gold}</th>` : ""}<th>${T.runA}</th><th>${T.runB}</th><th></th></tr></thead><tbody>
     ${rows.slice(0, C.limit).map((it) => {
-      const s = cmpStatus(it, C.level);
       const a = it.a.levels[C.level], b = it.b.levels[C.level];
+      const s = HAS_GOLD ? cmpStatus(it, C.level) : null;
       const cls = s === "fixed" ? "ok" : s === "broken" ? "no" : "";
       return `<tr class="item-row${cmpOpen === it.id ? " open" : ""}" data-id="${esc(it.id)}"><td>${esc(it.id)}</td><td>${featureCell(it.features)}</td>
-        <td>${labelHtml(a.gold)}</td><td>${labelHtml(a.pred)}</td><td>${labelHtml(b.pred)}</td><td><span class="status ${cls}">${esc(statusLabel[s])}</span></td></tr>
-        ${cmpOpen === it.id ? `<tr class="detail"><td colspan="6"><div class="grid">
+        ${HAS_GOLD ? `<td>${labelHtml(a.gold)}</td>` : ""}<td>${labelHtml(a.pred)}</td><td>${bLabel(b.pred)}</td>
+        <td><span class="status ${cls}">${esc(cmpStatusText(it))}</span>${it.outdated ? `<span class="tag-outdated" title="${esc(T.outdated)}">⚑</span>` : ""}</td></tr>
+        ${cmpOpen === it.id ? `<tr class="detail"><td colspan="${ncols}"><div class="grid">
           <div><h4>${T.runA}: ${T.rawOutput}</h4><pre>${prettyRaw(it.a.raw)}</pre></div>
-          <div><h4>${T.runB}: ${T.rawOutput}</h4><pre>${prettyRaw(it.b.raw)}</pre></div></div></td></tr>` : ""}`;
+          <div><h4>${T.runB}: ${T.rawOutput}</h4><pre>${prettyRaw(it.b.raw)}</pre></div>
+          ${Object.keys(it.show).length ? `<div><h4>${T.extra}</h4>${kv(it.show)}</div>` : ""}</div></td></tr>` : ""}`;
     }).join("")}
     </tbody></table></div>
     ${rows.length > C.limit ? `<div class="more"><button class="btn" id="c-more">${T.showMore(Math.min(PAGE, rows.length - C.limit))}</button></div>` : ""}`;
-  $("#c-level").addEventListener("change", (e) => { C.level = e.target.value; renderChanges(); });
+  $("#c-level").addEventListener("change", (e) => { C.level = e.target.value; C.pair = null; renderChanges(); });
   $("#c-status").addEventListener("change", (e) => { C.status = e.target.value; renderChanges(); });
   $("#c-q").addEventListener("input", (e) => { C.q = e.target.value; renderChanges(); const x = $("#c-q"); x.focus(); x.setSelectionRange(x.value.length, x.value.length); });
+  const pair = $("#c-pair");
+  if (pair) pair.addEventListener("click", () => { C.pair = null; renderChanges(); });
+  $("#c-export").addEventListener("click", () => exportChanges("csv"));
+  $("#c-export-xlsx").addEventListener("click", () => exportChanges("xlsx"));
   const more = $("#c-more");
   if (more) more.addEventListener("click", () => { C.limit += PAGE; renderChanges(); });
   sec.querySelectorAll("tr.item-row").forEach((tr) => tr.addEventListener("click", () => {
     cmpOpen = cmpOpen === tr.dataset.id ? null : tr.dataset.id; renderChanges();
   }));
+}
+// Exports every item of the current view of the changed-items tab, also those not yet shown.
+function exportChanges(format) {
+  const feats = DATA.task.features, showCols = DATA.task.show;
+  const lvName = C.level === "label" ? "" : ` (${levelName(C.level)})`;
+  const header = [T.col.id, ...feats, ...showCols, ...(HAS_GOLD ? [T.col.gold + lvName] : []),
+                  T.runA + lvName, T.runB + lvName, T.status, T.outdated, `${T.runA}: ${T.rawOutput}`, `${T.runB}: ${T.rawOutput}`];
+  const rows = cmpRows().map((it) => {
+    const a = it.a.levels[C.level], b = it.b.levels[C.level];
+    return [it.id, ...feats.map((f) => it.features[f]), ...showCols.map((c) => it.show[c]),
+            ...(HAS_GOLD ? [a.gold] : []), a.pred, b.pred, cmpStatusText(it), it.outdated ? "⚑" : "", it.a.raw || "", it.b.raw || ""];
+  });
+  const wide = new Set([...feats.map((_, i) => i + 1), header.length - 2, header.length - 1]);
+  const name = `${DATA.runs.a.name}_vs_${DATA.runs.b.name}`;
+  if (format === "csv") {
+    const lines = [header, ...rows].map((r) => r.map(csvCell).join(","));
+    download(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), `${name}.csv`);
+  } else {
+    download(new Blob([buildXlsx(header, rows, { wide }, T.tabs.changes)],
+                      { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+             `${name}.xlsx`);
+  }
 }
 
 // ---------- boot ----------

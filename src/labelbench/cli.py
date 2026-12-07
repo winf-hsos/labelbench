@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--split", help="dev (default if the task has splits) or test")
     p.add_argument("--runs-dir", default="runs")
 
-    p = sub.add_parser("compare", help="compare two runs item by item")
+    p = sub.add_parser("compare", help="compare two runs or predict directories item by item")
     p.add_argument("run_a")
     p.add_argument("run_b")
     p.add_argument("--out", help="directory for the comparison (default: next to run A)")
@@ -170,6 +170,18 @@ def cmd_compare(args: argparse.Namespace) -> int:
         delta = (s["accuracy_b"] - s["accuracy_a"]) * 100
         print(f"{level:<20} A {s['accuracy_a']:.1%}  B {s['accuracy_b']:.1%}  ({delta:+.1f} pp)  "
               f"fixed {s['fixed']}, broken {s['broken']}, McNemar p = {s['mcnemar_p']:.3f}")
+    for level, t in doc["transitions"].items():
+        total = t["changed"] + t["unchanged"]
+        new = f", {len(t['new_labels'])} new in B" if t["new_labels"] else ""
+        print(f"{level:<20} prediction changed for {t['changed']} of {total} items{new}")
+        for pair in t["pairs"][:5]:
+            mark = "  (new)" if pair["new"] else ""
+            print(f"    {pair['n']:>5}  {pair['a']} -> {pair['b']}{mark}")
+        if len(t["pairs"]) > 5:
+            print(f"    ... {len(t['pairs']) - 5} more transitions in the report")
+    if doc["gold_outdated"]:
+        print(f"gold possibly outdated: {len(doc['gold_outdated'])} items moved to a label that is "
+              "new in B while their gold label is an old one")
     print(f"report: {out / 'report.html'}")
     return 0
 

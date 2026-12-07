@@ -85,6 +85,7 @@ def predict(task_path: str | Path, items_path: str | Path, clf_path: str | Path,
     runtime = time.perf_counter() - started
 
     out = _new_dir(Path(out_dir), f"predict_{task.name}_{Path(clf_path).stem}")
+    _copy_predict_inputs(task, rows, columns, out)
     write_yaml(out / "config.yaml", config)
     write_csv(out / "predictions.csv",
               _prediction_rows(items, predictions, config.get("label_map") or {},
@@ -244,6 +245,29 @@ def _copy_task(task: Task, rows: list[dict[str, str]], run_dir: Path) -> None:
         label_columns = ["label", *label_columns]
     write_csv(run_dir / "labels.csv", task.labels, label_columns)
     write_csv(run_dir / "gold.csv", rows, table_columns(task.gold_file))
+
+
+def _copy_predict_inputs(task: Task, rows: list[dict[str, str]], columns: list[str],
+                         out: Path) -> None:
+    """Make a predict directory self-contained, so compare and propose need no other files.
+
+    task.yaml keeps the task's settings but points to the copied label list and
+    names items.csv instead of a gold standard; items.csv holds the id, the
+    feature columns and those `show` columns the items file has.
+    """
+    spec = {k: v for k, v in task.spec.items()
+            if k not in ("gold", "split", "weight", "level_gold")}
+    spec["labels"] = "labels.csv"
+    spec["labels_column"] = "label"
+    spec["items"] = "items.csv"
+    spec["show"] = [c for c in task.show if c in columns]
+    write_yaml(out / "task.yaml", spec)
+    label_columns = table_columns(task.labels_file)
+    if "label" not in label_columns:
+        label_columns = ["label", *label_columns]
+    write_csv(out / "labels.csv", task.labels, label_columns)
+    item_columns = [task.id_col, *task.features, *spec["show"]]
+    write_csv(out / "items.csv", rows, list(dict.fromkeys(item_columns)))
 
 
 def _provenance(task: Task, split: str | None, n_items: int, clf_path: str | Path,

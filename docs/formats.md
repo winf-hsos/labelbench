@@ -145,18 +145,26 @@ data was looked at.
 
 ## Predict directory
 
-`predict` writes a new directory as well:
+`predict` writes a new directory as well, which is self-contained like a run
+directory, so `compare` (and later `propose`) can work on it without the
+original files:
 
 ```
 out/predict_standard-dish_llm-v3/
+  task.yaml          # the task's settings, pointing to the copies below
+  labels.csv         # the label list used
+  items.csv          # the classified items: id, feature and show columns
   config.yaml
   provenance.json    # as for runs, plus path and checksum of the items file
   predictions.csv
 ```
 
-Planned, so that `propose` and `compare` can work on it without further
-files: a copy of the label schema as `labels.csv` and of the classified items
-as `items.csv` (the `id` column plus all feature and `show` columns).
+`task.yaml` keeps name, features, levels and language of the task but drops
+the keys that refer to the gold standard (`gold`, `split`, `weight`,
+`level_gold`) and names `items.csv` under `items`. `items.csv` contains only
+those `show` columns that the items file has, and `show` in `task.yaml` is
+reduced accordingly. Predict directories written before version 0.4 lack the
+three copies and cannot be compared.
 
 ## Proposal directory (planned)
 

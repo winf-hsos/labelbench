@@ -69,14 +69,15 @@ labelbench check   --task path/to/task
 labelbench predict --task path/to/task --items all.csv --clf configs/llm-v3.yaml --out out/
 ```
 
-`predict` classifies unlabelled items and writes only `predictions.csv` plus
-provenance. It is the production path and uses the same classifier code and
-config as `run`.
+`predict` classifies unlabelled items and writes `predictions.csv` plus
+provenance and copies of the task settings, the label list and the items. It
+is the production path and uses the same classifier code and config as `run`.
 
 `compare` is the main tool for iteration. Besides metric differences it lists
 the items that became correct and those that became wrong, and runs a
 McNemar test on the paired results. It warns if the two runs used different
-gold standards or label schemas.
+gold standards or label schemas, and it always counts the label transitions
+between them, which also works for predict directories without gold labels.
 
 ## Metrics
 
@@ -147,14 +148,16 @@ show all of them together. Errors block `run`, while warnings are stored in
 `checks.json` and shown in every report, so readers of a result see which data
 problems may affect it.
 
-## Growing the label list (planned)
+## Growing the label list
 
 A label list built from one dataset does not always fit the next one: dishes
 standardised on one canteen's menu miss dishes that another canteen serves.
 LabelBench should therefore help a project extend its label list, without
 giving up the rule that the label schema is data a person maintains. The
 tool proposes new labels, people decide, and every decision ends up as a new
-version of `labels.csv`.
+version of `labels.csv`. Self-contained predict directories and label
+transitions in `compare` exist since version 0.4, while `propose` and `apply`
+are planned.
 
 ### Detecting items without a fitting label
 
@@ -264,20 +267,20 @@ proposals add no label; their items are expected to land on an existing label
 in the next round, which the prompt or the descriptions may need to make
 clearer.
 
-### Label transitions in `compare`
+### Label transitions in `compare` (implemented in 0.4)
 
-`compare` already accepts two runs with different label lists and warns
-about it. For growing label lists it needs two additions:
+`compare` already accepted two runs with different label lists and warned
+about it. For growing label lists it got two additions:
 
 - **Predict directories as input.** The corpus has no gold labels, so a
   comparison of two predict directories shows only transitions and no
-  accuracy. For that, `predict` will copy `labels.csv` and the items into its
-  directory, so it is self-contained like a run directory.
+  accuracy. For that, `predict` copies the task settings, `labels.csv` and
+  the items into its directory, so it is self-contained like a run directory.
 - **A transition table.** One row per pair "label in A → label in B" with the
   number of items, sorted by that number and expandable to the items, with
-  labels that are new in B marked. The item view gets a filter for items
-  whose prediction changed, so the existing CSV and Excel export yields the
-  list to review.
+  labels that are new in B marked. The view of changed items has a filter
+  for items whose prediction changed and its own CSV and Excel export, which
+  yields the list to review.
 
 When both inputs are runs with gold, items whose prediction moved to a label
 that is new in B while their gold label is still the old one are flagged as
@@ -286,9 +289,10 @@ decides whether to update them, and the flagged list is where it starts.
 
 ## Status
 
-Version 0.3.0 implements task loading with checks, from CSV files or an Excel
+Version 0.4.0 implements task loading with checks, from CSV files or an Excel
 workbook, the runner, metrics with levels, per-item level gold, weights, top-k
-and bootstrap intervals, `compare` with the McNemar test, the HTML report in
+and bootstrap intervals, `compare` with the McNemar test and label transitions, also between predict
+directories, the HTML report in
 English and German with CSV and Excel export of the current item view,
 `predict`, the built-in LLM classifier with providers for OpenAI, Anthropic,
 OpenAI-compatible servers and custom functions, and project, task and
@@ -302,8 +306,7 @@ lists longer than 255 options into several questions. Still open:
 2. Agreement between several annotators as a reference line.
 3. The adapter for classifiers in other languages via `items.csv` /
    `predictions.csv`.
-4. Growing the label list (see above): `propose`, `apply`, self-contained
-   predict directories and label transitions in `compare`.
+4. Growing the label list (see above): `propose` and `apply`.
 
 ## Templates and providers
 
