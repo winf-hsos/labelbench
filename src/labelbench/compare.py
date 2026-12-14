@@ -23,7 +23,7 @@ from labelbench.task import INVALID, TaskError, load_task
 
 
 def compare(run_a: str | Path, run_b: str | Path, out_dir: str | Path | None = None) -> Path:
-    a, b = _load(Path(run_a)), _load(Path(run_b))
+    a, b = load_dir(Path(run_a)), load_dir(Path(run_b))
     has_gold = a["has_gold"] and b["has_gold"]
     warnings = []
     if a["has_gold"] != b["has_gold"]:
@@ -40,7 +40,8 @@ def compare(run_a: str | Path, run_b: str | Path, out_dir: str | Path | None = N
         changed_gold = [i for i in common if a["items"][i]["gold"] != b["items"][i]["gold"]]
         if changed_gold:
             warnings.append(f"{len(changed_gold)} items have different gold labels in the two "
-                            f"runs, e.g. {changed_gold[:5]}; each run is scored against its own gold.")
+                            f"runs, e.g. {changed_gold[:5]}; each run is scored against its "
+                            "own gold.")
 
     levels = ["label", *[lv for lv in a["levels"] if lv in b["levels"]]]
     summary = _accuracy_summary(a, b, common, levels) if has_gold else {}
@@ -159,7 +160,8 @@ def _values(side: dict[str, Any], level: str) -> set[str]:
     return {row[level] for row in side["labels"]}
 
 
-def _load(path: Path) -> dict[str, Any]:
+def load_dir(path: Path) -> dict[str, Any]:
+    """Load a run or predict directory: settings, label list and one entry per item."""
     if (path / "gold.csv").is_file():
         return _load_run(path)
     if (path / "items.csv").is_file() and (path / "task.yaml").is_file():
@@ -188,7 +190,7 @@ def _load_run(run_dir: Path) -> dict[str, Any]:
             levels[lv] = {"gold": g, "pred": pv, "correct": g == pv}
         items[r[task.id_col]] = {
             "row": r, "gold": gold, "pred": pred, "raw_label": p["label"], "raw": p["raw"],
-            "levels": levels,
+            "probability": _probability(p), "levels": levels,
         }
     return {
         "dir": run_dir,
@@ -200,6 +202,7 @@ def _load_run(run_dir: Path) -> dict[str, Any]:
         "levels": task.levels,
         "labels": task.labels,
         "items": items,
+        "weight": task.weight_col,
         "metrics": read_json(run_dir / "metrics.json"),
         "config_name": _config_name(run_dir),
     }
@@ -222,7 +225,7 @@ def _load_predict(pred_dir: Path) -> dict[str, Any]:
             item_levels[lv] = {"gold": None, "pred": mapping.get(pred, INVALID), "correct": None}
         items[r[id_col]] = {
             "row": r, "gold": None, "pred": pred, "raw_label": p["label"], "raw": p["raw"],
-            "levels": item_levels,
+            "probability": _probability(p), "levels": item_levels,
         }
     return {
         "dir": pred_dir,
@@ -234,9 +237,15 @@ def _load_predict(pred_dir: Path) -> dict[str, Any]:
         "levels": levels,
         "labels": labels,
         "items": items,
+        "weight": None,
         "metrics": None,
         "config_name": _config_name(pred_dir),
     }
+
+
+def _probability(prediction: dict[str, str]) -> float | None:
+    value = prediction.get("probability")
+    return float(value) if value else None
 
 
 def _config_name(directory: Path) -> str:

@@ -12,7 +12,7 @@ the column names, unnamed columns and empty rows are ignored, and all values
 are read as text: whole numbers without decimals, dates as ISO dates, empty
 cells as empty text, formulas as their last calculated value. Files that
 labelbench writes (predictions, run copies of the task) are always CSV, with
-one planned exception: the review workbook of `propose`, which people edit
+one exception: the review workbook of `propose`, which people edit
 and `apply` reads back.
 
 All CSV files are UTF-8, comma-separated and quoted according to RFC 4180.
@@ -166,11 +166,12 @@ those `show` columns that the items file has, and `show` in `task.yaml` is
 reduced accordingly. Predict directories written before version 0.4 lack the
 three copies and cannot be compared.
 
-## Proposal directory (planned)
+## Proposal directory
 
 `labelbench propose` reads a run or predict directory and writes a new
 directory that is never changed afterwards. The design is described under
-"Growing the label list" in `docs/design.md`.
+"Growing the label list" in `docs/design.md`, the configuration in the
+README.
 
 ```
 proposals/20261210-101500_standard-dish/
@@ -185,9 +186,18 @@ proposals/20261210-101500_standard-dish/
 
 The `id` column, the feature and `show` columns, `label` (the current
 prediction), `probability` (if the source has probabilities), `reason`
-(`label`, `probability` or `invalid`, saying why the item is residual) and
+(`label`, `probability` or `invalid`, saying why the item is residual),
 `proposal` (the proposal the item was grouped into, empty if its group was
-too small).
+too small or the model left it out) and `fits_label` (an existing label the
+model found the item to fit after all).
+
+### proposals.json
+
+`proposals` lists the kept proposals with `proposal`, `label`,
+`description`, `levels`, `nearest_label`, `weight`, `items` (their ids) and,
+for proposals merged in the final step, `merged_from`. `dropped` lists the
+groups below `min_group_size`, `fits_existing` maps item ids to the existing
+label they fit, and `unassigned` lists the ids the model left out.
 
 ### review.xlsx
 
@@ -207,8 +217,9 @@ The sheet `proposals` has one row per proposal. The reviewers fill in
 | `decision` | `accept`, `merge:<existing label>` or `reject`; empty means not yet decided |
 | `note` | free text for the reviewers, ignored by `apply` |
 
-The sheet `items` lists every grouped residual item with its `proposal`, so
-reviewers can look at all members of a group by filtering.
+The sheet `items` lists every residual item with its `proposal` and
+`fits_label`, so reviewers can look at all members of a group by filtering,
+and the sheet `help` explains the decisions.
 
 `labelbench apply` reads only the sheet `proposals`. It stops if a decision
 is empty or unknown, if an accepted label already exists or occurs twice, or

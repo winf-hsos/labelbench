@@ -1,4 +1,4 @@
-"""Command line interface: labelbench init | new | templates | check | run | compare | report | predict."""
+"""Command line interface: labelbench init | new | templates | check | run | compare | report | predict | propose | apply."""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ import argparse
 import sys
 from pathlib import Path
 
+from labelbench.apply import ApplyError
 from labelbench.checks import SEVERITIES
 from labelbench.classifier import ClassifierError
 from labelbench.io import read_json
+from labelbench.propose import ProposeError
 from labelbench.providers import ProviderError
 from labelbench.scaffold import PROVIDERS, TEMPLATES, ScaffoldError
 from labelbench.task import TaskError, load_task
@@ -69,10 +71,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--clf", required=True)
     p.add_argument("--out", required=True)
 
+    p = sub.add_parser("propose", help="propose new labels for items that fit none")
+    p.add_argument("source", help="run or predict directory")
+    p.add_argument("--config", required=True, help="propose configuration (YAML)")
+    p.add_argument("--out", default="proposals", help="parent directory (default: proposals)")
+
+    p = sub.add_parser("apply", help="turn a reviewed review.xlsx into a new label list")
+    p.add_argument("review", help="review.xlsx filled in by the reviewers")
+    p.add_argument("--labels", required=True, help="the label list the proposals extend")
+    p.add_argument("--out", required=True, help="new label list (CSV), must not exist")
+    p.add_argument("--label-column", default="label", help="column of the label list holding the labels")
+
     args = parser.parse_args(argv)
     try:
         return COMMANDS[args.command](args)
-    except (TaskError, ClassifierError, ScaffoldError, ProviderError) as exc:
+    except (TaskError, ClassifierError, ScaffoldError, ProviderError, ProposeError,
+            ApplyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -202,6 +216,38 @@ def cmd_predict(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_propose(args: argparse.Namespace) -> int:
+    from labelbench.propose import propose
+
+    out = propose(args.source, args.config, args.out)
+    prov = read_json(out / "provenance.json")
+    c = prov["counts"]
+    reasons = ", ".join(f"{n} {r}" for r, n in c["by_reason"].items())
+    print(f"{c['residual']} residual items ({reasons})")
+    print(f"  {c['proposals']} proposals with {c['in_proposals']} items")
+    print(f"  {c['fit_existing_labels']} items fit an existing label after all")
+    print(f"  {c['in_dropped_groups']} items in groups below the minimum size, "
+          f"{c['unassigned']} left without a group")
+    usage = prov.get("usage") or {}
+    if usage:
+        print(f"  {prov['requests']} requests, {usage.get('input_tokens', 0)} input and "
+              f"{usage.get('output_tokens', 0)} output tokens")
+    print(f"review: {out / 'review.xlsx'}")
+    return 0
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    from labelbench.apply import apply_review
+
+    result = apply_review(args.review, args.labels, args.out, args.label_column)
+    for warning in result.warnings:
+        print(f"warning: {warning}")
+    print(f"{len(result.accepted)} accepted, {len(result.merged)} merged, "
+          f"{len(result.rejected)} rejected")
+    print(f"new label list: {result.path}")
+    return 0
+
+
 def _print_metrics(run_dir: Path) -> None:
     metrics = read_json(run_dir / "metrics.json")
     split = metrics.get("split") or "all"
@@ -226,6 +272,8 @@ COMMANDS = {
     "compare": cmd_compare,
     "report": cmd_report,
     "predict": cmd_predict,
+    "propose": cmd_propose,
+    "apply": cmd_apply,
 }
 
 if __name__ == "__main__":

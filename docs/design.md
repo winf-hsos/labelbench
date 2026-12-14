@@ -156,8 +156,8 @@ LabelBench should therefore help a project extend its label list, without
 giving up the rule that the label schema is data a person maintains. The
 tool proposes new labels, people decide, and every decision ends up as a new
 version of `labels.csv`. Self-contained predict directories and label
-transitions in `compare` exist since version 0.4, while `propose` and `apply`
-are planned.
+transitions in `compare` exist since version 0.4, `propose` and `apply` since
+version 0.5.
 
 ### Detecting items without a fitting label
 
@@ -226,12 +226,14 @@ when two items belong to the same label, which the prompt states in plain
 words (for canteen meals, for example, main component and preparation count
 while side dishes do not). The residual items are sent in chunks in a fixed
 order; each request receives the existing labels with their descriptions and
-the proposals made so far, and either assigns an item to an existing proposal
-or opens a new one. A final request consolidates the proposals and merges
+the proposals made so far, and puts every item into an earlier proposal, a new
+proposal or, if the item fits after all, an existing label, which is reported
+instead of proposed again. A final request consolidates the proposals and merges
 near-duplicates, which removes most of the order dependence that chunking
 introduces. Requests are cached like those of the classifiers, and the
 answers are validated: every item id must exist and belong to at most one
-group, and proposed names must not collide with existing labels. Groups below
+group, a proposed name that equals an existing label counts as a fit to that
+label, and a name used by an earlier proposal joins that proposal. Groups below
 `min_group_size` are dropped, and their items stay residual.
 
 The nearest existing label of a proposal is computed without a further
@@ -289,10 +291,10 @@ decides whether to update them, and the flagged list is where it starts.
 
 ## Status
 
-Version 0.4.0 implements task loading with checks, from CSV files or an Excel
+Version 0.5.0 implements task loading with checks, from CSV files or an Excel
 workbook, the runner, metrics with levels, per-item level gold, weights, top-k
 and bootstrap intervals, `compare` with the McNemar test and label transitions, also between predict
-directories, the HTML report in
+directories, `propose` and `apply` for growing a label list, the HTML report in
 English and German with CSV and Excel export of the current item view,
 `predict`, the built-in LLM classifier with providers for OpenAI, Anthropic,
 OpenAI-compatible servers and custom functions, and project, task and
@@ -306,7 +308,6 @@ lists longer than 255 options into several questions. Still open:
 2. Agreement between several annotators as a reference line.
 3. The adapter for classifiers in other languages via `items.csv` /
    `predictions.csv`.
-4. Growing the label list (see above): `propose` and `apply`.
 
 ## Templates and providers
 

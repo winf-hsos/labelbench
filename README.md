@@ -7,14 +7,14 @@ are run, evaluated and compared in exactly the same way, which makes it
 possible to see within minutes whether a change to a classifier helped and
 on which items it did not.
 
-> **Status: version 0.4.** Projects, tasks and classifiers are created from
+> **Status: version 0.5.** Projects, tasks and classifiers are created from
 > templates, and a built-in LLM classifier works with OpenAI, Anthropic,
 > OpenAI-compatible servers and any provider you connect yourself, and
 > `compare` shows which items moved from which label to which, also between
-> two label lists and without gold labels. Planned are
-> tasks with several labels per item (`type: multi`), agreement between
-> several annotators, an adapter for classifiers in other languages and
-> support for growing a label list in reviewed rounds (`propose`, `apply`).
+> two label lists and without gold labels. `propose` and `apply` grow a label
+> list in reviewed rounds. Planned are tasks with several labels per item
+> (`type: multi`), agreement between several annotators and an adapter for
+> classifiers in other languages.
 > [docs/design.md](docs/design.md) contains the architecture.
 
 ## Contents
@@ -34,6 +34,7 @@ on which items it did not.
 - [The report](#the-report)
 - [Working with dev and test](#working-with-dev-and-test)
 - [Hierarchical labels](#hierarchical-labels)
+- [Growing the label list](#growing-the-label-list)
 - [All settings in task.yaml](#all-settings-in-taskyaml)
 - [Reference](#reference)
 
@@ -453,6 +454,8 @@ file, such as a prompt template, LabelBench records its checksum in
 | `labelbench compare A B` | compare two runs or predict directories item by item and write a comparison report |
 | `labelbench report RUN` | recompute `metrics.json` and `report.html` of an existing run |
 | `labelbench predict --task T --items F --clf C --out DIR` | classify unlabelled items in F with the label list of task T, e.g. a full dataset |
+| `labelbench propose DIR --config P [--out proposals]` | propose new labels for the items of a run or predict directory that fit none, see [Growing the label list](#growing-the-label-list) |
+| `labelbench apply REVIEW --labels L --out NEW` | turn a reviewed `review.xlsx` into a new label list `NEW` next to `L` |
 
 Each run directory is self-contained, so `report` and `compare` work even
 if the original task files have changed since:
@@ -565,6 +568,80 @@ disagree:
 levels: [diet]
 level_gold: {diet: diet_of_item}   # column in gold.csv
 ```
+
+## Growing the label list
+
+A label list built from one dataset does not always fit the next one, for
+example when dishes standardised on one canteen's menu miss dishes another
+canteen serves. LabelBench helps to extend the list in rounds, in which the
+tool proposes and people decide:
+
+1. Add a label for "no fitting label" to `labels.csv`, such as
+   `no_standard_dish`, and classify the whole corpus with `predict` (or
+   evaluate with `run`). With `probability: true`, uncertain predictions can
+   also count as not fitting.
+2. `labelbench propose` collects the residual items and lets an LLM group
+   them into proposals for new labels.
+3. Reviewers fill in `review.xlsx` and decide for every proposal.
+4. `labelbench apply` writes the old list plus the accepted proposals into a
+   new file.
+5. Classify the whole corpus again with the new list and run `compare` on the
+   two predict directories to see which items moved to which label.
+
+The configuration of `propose` names the residual items and the model:
+
+```yaml
+residual:
+  labels: [no_standard_dish]     # predictions that mean "no fitting label"
+  below_probability: 0.4         # optional: also predictions below this probability
+  invalid: true                  # optional: also invalid answers
+provider: openai                 # any provider of the LLM classifier
+model: gpt-6-luna
+options: {}                      # optional provider options, as for the LLM classifier
+prompt: prompts/propose.md       # optional: when two items belong to the same label
+min_group_size: 5                # smaller groups are dropped
+chunk_size: 150                  # residual items per request
+examples: 5                      # example items per proposal in review.xlsx
+```
+
+The prompt file states in plain words when two items belong to the same
+label, for canteen meals for example that main component and preparation
+count while side dishes and sauces do not. Without it, a general rule asks
+for new labels about as specific as the existing ones. The residual items are
+sent in chunks of `chunk_size`; every request sees the existing labels with
+their descriptions and the proposals made so far, and a final request merges
+proposals that mean the same thing. Items that fit an existing label after
+all are reported rather than proposed again. Requests are cached, so running
+`propose` again with the same inputs costs nothing.
+
+```bash
+labelbench propose out/<predict-dir> --config propose.yaml
+```
+
+The result is a new directory under `proposals/` with `review.xlsx`, the
+residual items in `residual.csv` and the raw groups in `proposals.json`. The
+sheet `proposals` of the workbook has one row per proposal with label,
+description, a value per level, size, the label most of its items were
+predicted with and some examples. Reviewers enter one decision per row:
+
+| decision | meaning |
+|---|---|
+| `accept` | add the proposal as a new label; label, description and levels may be edited first |
+| `merge:<label>` | no new label; the items belong to the existing `<label>` |
+| `reject` | no new label |
+
+```bash
+labelbench apply proposals/<dir>/review.xlsx --labels tasks/x/labels.csv --out tasks/x/labels-v2.csv
+```
+
+`apply` stops without writing anything if a decision is missing or unknown,
+if an accepted label already exists or is accepted twice, or if a merge
+target is not in the list, and it warns about level values the old list does
+not use. It never overwrites a file, so every version of the label list stays
+available, and a task points to the new version by changing `labels:` in
+`task.yaml`. Merged and rejected proposals add no label; their items should
+land on an existing label in the next round, which may need clearer
+descriptions.
 
 ## All settings in task.yaml
 
